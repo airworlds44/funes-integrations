@@ -82,3 +82,12 @@ node ~/.funes/agents/pi/convert.mjs <session.jsonl | sessions-root> <out-dir>
 ```
 
 In this checkout it is `pi/convert.mjs`. Then run `funes index` on the output directory.
+
+For pi-subagents' `run-<n>/session.jsonl` children, the converter uses
+`session_<header UUID>` as both the session id and the spool file's stem. If the
+first record has no usable session UUID, the fallback key depends on the file's
+path; keep such files in place when reconverting. Other filenames keep their
+existing ids. Reconvert the original children to recover their separate
+histories. Reindexing does not remove turns already indexed under the old
+shared `session` id; do not delete that id indiscriminately, since unrelated
+sessions may also use it.

@@ -11,12 +11,13 @@
 //
 // `session_id` is the session file's stem, not the id on its `session` line: the stem is what funes
 // keyed pi's sessions by while it parsed them itself, and changing it would re-key every session a
-// memory already holds.
+// memory already holds. The exception is pi-subagents' repeated run-<n>/session.jsonl name.
 
 import { readFileSync, writeFileSync, renameSync, mkdirSync, readdirSync, statSync, realpathSync, utimesSync } from "node:fs";
 import { basename, dirname, join } from "node:path";
 import { pathToFileURL } from "node:url";
 import { Buffer } from "node:buffer";
+import { createHash } from "node:crypto";
 
 const HARNESS = "pi";
 const FORMAT = 1;
@@ -171,6 +172,15 @@ function start(sessionId) {
 /** The turns `records` make, converted from `at` and advancing it; nothing when they hold the
  * session header and a turn is written already, which the header's cwd belongs on. */
 function turnsFrom(records, at) {
+  if (at.child && at.id === undefined && records.length) {
+    // pi-subagents gives every child the same basename. Its first record carries pi's UUID.
+    // For a damaged/headerless child use a key derived from the path, never a shared or unsafe filename.
+    const first = records[0];
+    const id = isObject(first) && first.type === "session" && str(first.id);
+    at.id = id && /^[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/i.test(id)
+      ? `session_${id.toLowerCase()}`
+      : `session_path_${createHash("sha256").update(realpathSync(at.child)).digest("hex")}`;
+  }
   if (!at.header) {
     const header = records.find((r) => isObject(r) && r.type === "session");
     if (header) {
@@ -210,12 +220,20 @@ function turnsFrom(records, at) {
 }
 
 const stemOf = (sessionPath) => basename(sessionPath).replace(/\.jsonl$/, "");
+function startFile(sessionPath) {
+  const stem = stemOf(sessionPath);
+  return basename(sessionPath) === "session.jsonl" && /^run-\d+$/.test(basename(dirname(sessionPath)))
+    ? { ...start(undefined), child: sessionPath }
+    : start(stem);
+}
 const encode = (turns) => Buffer.from(turns.map((t) => JSON.stringify(t) + "\n").join(""));
 const parse = (raw, from, to) => parseRecords(raw.toString("utf8", from, to));
 
 /** One session into `<spool>/<stem>.funes.jsonl`; returns the path written. */
 export function convert(sessionPath, outArg) {
-  return writeTurns(sessionPath, outArg, encode(turnsOf(sessionPath, stemOf(sessionPath))));
+  const at = startFile(sessionPath);
+  const body = encode(turnsFrom(readRecords(sessionPath), at));
+  return writeTurns(sessionPath, outArg, at.id, body);
 }
 
 // The session pi is writing, as far as it is converted: its bytes through the last whole line, the
@@ -227,13 +245,12 @@ let live;
  * writes. A file whose start is not what was converted — another session, or this one rewritten —
  * is converted afresh. The session is held in memory for it, as read and as converted. */
 export function convertLive(sessionPath, outArg) {
-  const stem = stemOf(sessionPath);
   const raw = readFileSync(sessionPath);
   const kept =
     live?.path === sessionPath &&
     raw.length >= live.read.length &&
     raw.compare(live.read, 0, live.read.length, 0, live.read.length) === 0;
-  if (!kept) live = { path: sessionPath, read: raw.subarray(0, 0), lines: [], at: start(stem) };
+  if (!kept) live = { path: sessionPath, read: raw.subarray(0, 0), lines: [], at: startFile(sessionPath) };
 
   // A newline byte is never part of a longer character, so a run of whole lines decodes as the same
   // lines do in the whole file. A last line without its newline may still be being written: it is
@@ -241,19 +258,21 @@ export function convertLive(sessionPath, outArg) {
   const end = raw.lastIndexOf(10) + 1;
   const at = { ...live.at };
   const added = turnsFrom(parse(raw, live.read.length, end), at);
-  const tail = added && turnsFrom(parse(raw, end), { ...at });
+  const tailAt = { ...at };
+  const tail = added && turnsFrom(parse(raw, end), tailAt);
   if (!tail) {
     live = undefined; // a session header after a turn: its cwd belongs on the turns already written
     return convert(sessionPath, outArg);
   }
   const lines = [...live.lines, encode(added)];
   live = { path: sessionPath, read: raw.subarray(0, end), lines, at };
-  return writeTurns(sessionPath, outArg, Buffer.concat([...lines, encode(tail)]));
+  return writeTurns(sessionPath, outArg, tailAt.id, Buffer.concat([...lines, encode(tail)]));
 }
 
 // A session's turns file, `body`, at `<spool>/<stem>.funes.jsonl`; returns the path written.
-function writeTurns(sessionPath, outArg, body) {
-  const stem = stemOf(sessionPath);
+function writeTurns(sessionPath, outArg, stem, body) {
+  // No parseable record yet: defer this child rather than creating a shared empty spool file.
+  if (stem === undefined) throw new Error("pi subagent session header not yet readable");
   const out = outArg.endsWith(".funes.jsonl") ? outArg : join(outArg, `${stem}.funes.jsonl`);
   // Atomic, and the temporary name is not a `.jsonl` one, so a concurrent `funes index` over the
   // spool never lists it.
