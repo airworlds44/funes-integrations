@@ -161,17 +161,16 @@ seed() {
     trap - EXIT INT TERM
 }
 
-# The plugin's hooks: a static file per binding, plus the memory in a file the push hook reads. The
-# hook commands never carry the memory, so nothing has to generate JSON and this script needs no
+# The plugin's hooks: a static file, plus the memory in a file the push hook reads. The hook
+# commands never carry the memory, so nothing has to generate JSON and this script needs no
 # interpreter beyond the shell (the only thing a box running Claude Code is guaranteed to have).
 write_hooks() {
     memory=${1:-}
     mkdir -p "$PLUGIN_ROOT/funes/hooks"
+    cp "$HERE/hooks.json" "$PLUGIN_ROOT/funes/hooks/hooks.json"
     if [ -n "$memory" ]; then
-        cp "$HERE/hooks-remote.json" "$PLUGIN_ROOT/funes/hooks/hooks.json"
         printf '%s\n' "$memory" >"$RECORDS/memory"
     else
-        cp "$HERE/hooks-local.json" "$PLUGIN_ROOT/funes/hooks/hooks.json"
         rm -f "$RECORDS/memory"
     fi
 }

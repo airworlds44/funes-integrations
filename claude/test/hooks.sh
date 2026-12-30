@@ -121,7 +121,8 @@ fire
 tick
 transcript c.jsonl
 rm "$spool/b.funes.jsonl"
-fire
+fire --publish
+if grep -q push "$FUNES_TEST_CLI_LOG"; then fail "a boundary pushed with no memory bound"; fi
 [ -f "$spool/c.funes.jsonl" ] || fail "a session written since the last sweep was not converted"
 [ ! -e "$spool/b.funes.jsonl" ] || fail "a session unchanged since the last sweep was converted again"
 

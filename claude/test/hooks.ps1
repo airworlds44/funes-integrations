@@ -157,7 +157,8 @@ function Convert-ClaudeTranscript([string]$src, [string]$out, [string]$rows) {
     Wait-Tick
     New-Transcript 'c.jsonl'
     Remove-Item -LiteralPath "$spool\b.funes.jsonl"
-    Invoke-Fire
+    Invoke-Fire '--publish'
+    if ((Read-Text $log).Contains('push')) { Fail 'a boundary pushed with no memory bound' }
     if (-not (Test-File "$spool\c.funes.jsonl")) { Fail 'a session written since the last sweep was not converted' }
     if (Test-File "$spool\b.funes.jsonl") { Fail 'a session unchanged since the last sweep was converted again' }
 
@@ -301,7 +302,7 @@ function Convert-ClaudeTranscript([string]$src, [string]$out, [string]$rows) {
     # detached worker and returns at once.
     Wait-Tick
     New-Transcript 'e.jsonl'
-    $hook = $script:FunesJson.DeserializeObject((Read-Text (Join-Path $Bundle 'hooks-local.windows.json')))['hooks']['Stop'][0]['hooks'][0]
+    $hook = $script:FunesJson.DeserializeObject((Read-Text (Join-Path $Bundle 'hooks.windows.json')))['hooks']['Stop'][0]['hooks'][0]
     $arguments = @($hook['args'] | ForEach-Object { $_.Replace('${CLAUDE_PLUGIN_ROOT}', $plugin) })
     $payload = $script:FunesJson.DeserializeObject('{}')
     # Cast: what a cmdlet returns is wrapped, and the writer cannot read through the wrapper.

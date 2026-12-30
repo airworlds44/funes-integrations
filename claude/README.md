@@ -9,9 +9,10 @@ binary on PATH. Claude Code has a plugin system, so the skill and automation liv
 `~/.funes/agents/claude/claude-plugin`, registered with `claude plugin marketplace add` +
 `claude plugin install`; Claude's loader activates its hooks — funes never edits your
 `settings.json`. `Stop` indexes the turn just completed. `SubagentStop` indexes the sub-agent's
-own transcript, and leaves the session's to the session's `Stop`. With a memory bound,
-`SessionEnd` and `SessionStart` publish, and so does a turn once the last push is an hour old.
-How the hooks work is in this repository's [README](../README.md#how-the-bundles-automate).
+own transcript, and leaves the session's to the session's `Stop`. `SessionEnd` and `SessionStart`
+index what those missed. With a memory bound they publish too, and so does a turn once the last push
+is an hour old. How the hooks work is in this repository's
+[README](../README.md#how-the-bundles-automate).
 
 The plugin's funes skill guides searches for earlier answers, including filtering out tool output,
 reading surrounding turns, and checking the indexing backlog when recent work is missing.

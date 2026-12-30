@@ -1,6 +1,6 @@
-# Claude Code's hooks. Stop and SubagentStop index the turn just completed. With a memory bound,
-# SessionStart and SessionEnd publish (`--publish`), and so does a turn once the last push is
-# `$PushEvery` minutes old.
+# Claude Code's hooks. Stop and SubagentStop index the turn just completed. SessionStart and
+# SessionEnd (`--publish`) index what those missed. With a memory bound they push too, and so does a
+# turn once the last push is `$PushEvery` minutes old.
 #
 #   funes-index.ps1 [--publish]                       the hook: start the worker and return
 #   funes-index.ps1 --worker <payload> [--publish]    the worker: convert, index, push

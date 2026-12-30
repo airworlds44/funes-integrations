@@ -200,7 +200,7 @@ try {
     [void](Invoke-Setup @('add', 'acme/kb'))
     if ([IO.File]::ReadAllLines($seeded).Count -ne 5) { Fail 'a session no listing names left its queued messages out' }
 
-    # Re-run to bind the local memory: the file goes, and so do the boundary hooks. With a funes
+    # Re-run to bind the local memory: the file goes, and the boundary hooks stay. With a funes
     # pinned, the hooks and recall run that one.
     $pinned = Join-Path $tmp 'pinned dir\funes.exe'
     $env:FUNES_BIN = $pinned
@@ -210,7 +210,7 @@ try {
     if ((Read-Text (Join-Path $scripts 'funes-bin')) -cne "$pinned`n") { Fail 'the pinned funes is not recorded for the hooks' }
     if (-not (Read-Text $log).Contains("-- $pinned mcp`n")) { Fail "recall is not registered with the pinned funes:`n$(Read-Text $log)" }
     if (Test-File (Join-Path $scripts 'memory')) { Fail 'the memory file was left stale' }
-    if (Get-Hook 'SessionEnd') { Fail 'a local install publishes' }
+    if (-not (Get-Hook 'SessionStart') -or -not (Get-Hook 'SessionEnd')) { Fail 'a local install has no boundary hooks' }
 
     # Remove: the registrations, the spool, and never the memory.
     [void][IO.Directory]::CreateDirectory((Join-Path $userHome '.funes\memory\chunks.lance'))

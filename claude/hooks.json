@@ -23,6 +23,30 @@
           }
         ]
       }
+    ],
+    "SessionStart": [
+      {
+        "hooks": [
+          {
+            "type": "command",
+            "command": "sh \"${CLAUDE_PLUGIN_ROOT}/scripts/funes-index.sh\" --publish",
+            "timeout": 15,
+            "statusMessage": "Updating funes memory"
+          }
+        ]
+      }
+    ],
+    "SessionEnd": [
+      {
+        "hooks": [
+          {
+            "type": "command",
+            "command": "sh \"${CLAUDE_PLUGIN_ROOT}/scripts/funes-index.sh\" --publish",
+            "timeout": 15,
+            "statusMessage": "Updating funes memory"
+          }
+        ]
+      }
     ]
   }
 }

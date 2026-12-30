@@ -153,16 +153,15 @@ function Test-ClaudeLost([string]$old, $new) {
     return $false
 }
 
-# The plugin's hooks: a static file per binding, plus the memory in a file the push hook reads. The
-# hook commands never carry the memory, so nothing has to generate JSON.
+# The plugin's hooks: a static file, plus the memory in a file the push hook reads. The hook
+# commands never carry the memory, so nothing has to generate JSON.
 function Set-ClaudeHooks([string]$memory) {
     $hooks = Join-Path $Plugin 'hooks'
     [void][IO.Directory]::CreateDirectory($hooks)
+    Copy-Item -LiteralPath (Join-Path $Here 'hooks.windows.json') -Destination (Join-Path $hooks 'hooks.json') -Force
     if ($memory) {
-        Copy-Item -LiteralPath (Join-Path $Here 'hooks-remote.windows.json') -Destination (Join-Path $hooks 'hooks.json') -Force
         Set-FunesRecord 'memory' $memory
     } else {
-        Copy-Item -LiteralPath (Join-Path $Here 'hooks-local.windows.json') -Destination (Join-Path $hooks 'hooks.json') -Force
         Remove-ClaudePath (Join-Path $FunesRecords 'memory')
     }
 }

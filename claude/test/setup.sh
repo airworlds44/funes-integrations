@@ -207,10 +207,11 @@ day_listing other
 "$setup" add acme/kb >/dev/null
 [ "$(jq -s length "$seeded")" = 5 ] || fail "a session no listing names left its queued messages out"
 
-# Re-run to bind the local memory: the file goes, and so do the boundary hooks.
+# Re-run to bind the local memory: the file goes, and the boundary hooks stay.
 "$setup" add >/dev/null
 [ ! -e "$plugin/funes/scripts/memory" ] || fail "the memory file was left stale"
-jq -e '.hooks | has("SessionEnd") | not' "$hooks" >/dev/null || fail "a local install publishes"
+jq -e '.hooks | has("SessionStart") and has("SessionEnd")' "$hooks" >/dev/null ||
+    fail "a local install has no boundary hooks"
 
 # Remove: the registrations, the spool, a pre-registry install — and never the memory.
 legacy="$HOME/.funes/integrations/claude-plugin"
