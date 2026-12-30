@@ -1,4 +1,7 @@
-// pi-subagents stores distinct children under separate run directories, all named session.jsonl.
+// pi-subagents gives each child its own directory and names every session file `session.jsonl`.
+// Each child must get an id and a turns file of its own, however it is converted.
+//
+// Usage: subagents.mjs <work-dir>, an absolute path; exits 1 at the first case that fails.
 import assert from "node:assert/strict";
 import { appendFileSync, mkdirSync, readFileSync, readdirSync, writeFileSync } from "node:fs";
 import { basename, dirname, join } from "node:path";
@@ -33,39 +36,38 @@ for (const [i, file] of files.entries()) {
   assert.deepEqual(readFileSync(out), readFileSync(explicit));
 }
 
-// A partially written header is not a second, shared spool entry. The header without its newline
-// already names the session; the next append must agree with a whole conversion.
-const file = files[0], live = join(work, "growing"), h = header(ids[0]);
-writeFileSync(file, h.slice(0, -1));
-assert.throws(() => convertLive(file, live), /header/i);
-appendFileSync(file, "}");
-const out = convertLive(file, live);
-assert.equal(basename(out), "session_" + ids[0] + ".funes.jsonl");
-appendFileSync(file, "\n" + turn("complete"));
-assert.equal(convertLive(file, live), out);
-assert.deepEqual(readFileSync(out), readFileSync(convert(file, join(work, "whole"))));
-assert.deepEqual(readdirSync(live), [basename(out)]);
-
-// No invalid header may choose an output path or collapse into the shared legacy "session" key.
-for (const id of [undefined, "../../other"]) {
-  writeFileSync(file, header(id) + "\n" + turn("malformed"));
-  const fallback = convert(file, live);
-  assert.equal(dirname(fallback), live);
-  assert.match(basename(fallback), /^session_path_[a-f0-9]{64}\.funes\.jsonl$/);
-  assert.equal(convertLive(file, live), fallback);
-  assert.equal(lines(fallback)[0].session_id + ".funes.jsonl", basename(fallback));
-  writeFileSync(files[1], header(id) + "\n" + turn("another malformed child"));
-  assert.notEqual(convert(files[1], live), fallback);
+// Growing from before its header is whole, a child converts as it does whole: skipped until it has
+// its id, then into its own turns file and no other.
+const [file] = files, whole = readFileSync(file);
+const attempt = (converter, to) => {
+  try {
+    const out = converter(file, join(work, to));
+    return [basename(out), readFileSync(out, "utf8")];
+  } catch (error) {
+    return error.message;
+  }
+};
+for (let end = 0; end <= whole.length; end++) {
+  writeFileSync(file, whole.subarray(0, end));
+  assert.deepEqual(attempt(convertLive, "live"), attempt(convert, "full"), `${end} bytes in`);
 }
-const ordinary = join(dirname(file), "2026-12-01_" + ids[0] + ".jsonl");
-writeFileSync(ordinary, h + "\n" + turn("normal"));
-assert.equal(lines(convert(ordinary, spool))[0].session_id, basename(ordinary, ".jsonl"));
+for (const to of ["live", "full"]) {
+  assert.deepEqual(readdirSync(join(work, to)), ["session_" + ids[0] + ".funes.jsonl"]);
+}
 
-// A child written without a header still has a private, stable identity; it cannot steal another
-// child's turns. A header arriving late contributes its cwd but must not duplicate indexed turns.
-writeFileSync(file, turn("headerless") + "\n");
-const noHeader = convertLive(file, live);
-appendFileSync(file, header(ids[0]) + "\n" + turn("later"));
-assert.equal(convertLive(file, live), noHeader);
-assert.equal(convert(file, live), noHeader);
-assert.deepEqual(lines(noHeader).map(t => t.seq), [0, 1]);
+// Named from inside its own directory, a child has the same id.
+process.chdir(dirname(file));
+assert.equal(basename(convert("session.jsonl", spool)), "session_" + ids[0] + ".funes.jsonl");
+
+// pi writes no header without an id, or with one that is not a plain name. Such a child is skipped,
+// and the others are still converted.
+for (const id of [undefined, "../../other"]) {
+  writeFileSync(file, header(id) + "\n" + turn("odd"));
+  assert.throws(() => convert(file, spool), /no session id/);
+  assert.deepEqual(convertTree(root, spool), [join(spool, "session_" + ids[1] + ".funes.jsonl")]);
+}
+
+// Any other session beside a child keeps its stem.
+const ordinary = join(dirname(file), "2026-12-01_" + ids[0] + ".jsonl");
+writeFileSync(ordinary, header(ids[0]) + "\n" + turn("normal"));
+assert.equal(lines(convert(ordinary, spool))[0].session_id, basename(ordinary, ".jsonl"));

@@ -39,6 +39,7 @@ try {
     Invoke-Test 'converter, live' $node @((Join-Path $Here 'live.mjs'), (Join-Path $out 'live'))
     Write-Output 'pi converter, live: ok'
 
+    # The children of pi-subagents, whose session files all have one name.
     Invoke-Test 'converter, subagents' $node @((Join-Path $Here 'subagents.mjs'), (Join-Path $out 'subagents'))
     Write-Output 'pi converter, subagents: ok'
 
