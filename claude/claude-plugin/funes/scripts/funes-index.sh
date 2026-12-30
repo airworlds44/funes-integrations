@@ -7,7 +7,7 @@
 #   funes-index.sh --worker <payload> [--publish]    the worker: convert, index, push
 #
 # No locking: `funes` serializes local-memory writes itself. A run that loses the lock exits
-# non-zero, is logged, and the next turn re-sweeps the same content: indexing is idempotent.
+# non-zero, is logged, and the next run indexes what it left in the spool.
 set -u
 
 HERE=$(CDPATH= cd -- "$(dirname -- "$0")" && pwd)
@@ -47,9 +47,6 @@ named_transcript() {
     printf '%s\n' "${agent_src:-$session_src}"
 }
 
-# Whether the payload `$2` is a sub-agent's stop.
-subagent_stop() { [ "$("$1" -r '.hook_event_name // empty' "$2" 2>/dev/null)" = SubagentStop ]; }
-
 # Convert one transcript into the spool, under its file stem:
 #   <projects>/<dir>/<session id>.jsonl                       ->  <spool>/<session id>.funes.jsonl
 #   <projects>/<dir>/<session id>/subagents/agent-<id>.jsonl  ->  <spool>/agent-<id>.funes.jsonl
@@ -68,10 +65,11 @@ convert_one() {
     fi
 }
 
-# Convert the transcripts written since the `converted` mark, but `$2`: the sessions whose hook
-# never fired (untrusted, timed out, a host that died mid-turn) and the sub-agents whose
-# SubagentStop funes did not see. Before the first mark, the sweep starts from the `spool` record,
-# which `setup add` writes before it converts the history. A failed conversion drops the stamp `$3`.
+# Convert the transcripts written since the `converted` mark, but `$2`, for what no hook converted:
+# a session whose hook never fired (untrusted, timed out, a host that died mid-turn), a sub-agent
+# whose stop funes did not see, the turns written to a sub-agent's transcript after its stop. Before
+# the first mark, the sweep starts from the `spool` record, which `setup add` writes before it
+# converts the history. A failed conversion drops the stamp `$3`.
 convert_stale() {
     jq=$1
     named=$2
@@ -159,13 +157,11 @@ boundary() {
     push "$memory"
 }
 
-# The worker: convert the transcript the payload `$1` names and the stale ones, then index and push,
-# as a turn or, with `--publish` as `$2`, as a boundary. It takes the payload's file with it.
+# The worker: convert the transcript the payload `$1` names, then index and push, as a turn or, with
+# `--publish` as `$2`, as a boundary. It takes the payload's file with it.
 #
-# A sub-agent's stop converts the sub-agent's transcript alone. Its session's transcript changes
-# while the sub-agents run, so a sweep at each of their stops would convert it whole each time. The
-# session's own Stop converts it, and its sweep takes the rest: other sessions, and the turns Claude
-# Code writes to a sub-agent's transcript after its stop.
+# Only a boundary sweeps. A session running beside this one changes all the time, and a sweep at
+# every turn would convert it whole each time.
 worker() {
     payload=$1
     mode=${2:-}
@@ -187,15 +183,16 @@ worker() {
     fi
     named=$(named_transcript "$jq" "$payload")
     tag_hub_requests "$(agent_version "$jq" "$named")"
-    if subagent_stop "$jq" "$payload"; then
-        convert_one "$jq" "$named"
-    else
+    if [ "$mode" = --publish ]; then
         : >"$stamp"
         convert_one "$jq" "$named" || rm -f "$stamp"
         convert_stale "$jq" "$named" "$stamp"
         [ ! -e "$stamp" ] || mv -f "$stamp" "$MARK"
+        boundary
+    else
+        convert_one "$jq" "$named"
+        turn
     fi
-    if [ "$mode" = --publish ]; then boundary; else turn; fi
 }
 
 # The hook: copy the payload into a file, start the worker on it and return, so a turn never waits

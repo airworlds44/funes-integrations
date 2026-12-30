@@ -22,10 +22,12 @@ Each bundle gives its agent the funes read tools: `funes mcp`, registered as an 
 fronted by the bundle where the agent has no MCP client. It keeps the memory current from the
 agent's own events, converting the agent's sessions with a converter of its own:
 
-- Per turn, it converts the session that just changed, and any other session changed since it last
-  ran, into funes's spool, then runs `funes index --harness <id>`. A session whose own hook never
-  fired (untrusted, timed out, a host that died mid-turn) is caught at the next turn. The index is
-  time-boxed, so a backlog fills in a bounded step per turn.
+- Per turn, it converts the session that just changed into funes's spool, then runs
+  `funes index --harness <id>`. The index is time-boxed, so a backlog fills in a bounded step per
+  turn.
+- A sweep converts every session changed since the last one, and so catches a session whose own hook
+  never fired (untrusted, timed out, a host that died mid-turn). `claude` sweeps at the session
+  boundaries, the others at every turn.
 - At the session boundaries, with a memory bound, it indexes, waiting out a per-turn run's lock,
   then pushes. It does so at the session's end and again at the next start, which catches up
   whatever a missed end left behind.

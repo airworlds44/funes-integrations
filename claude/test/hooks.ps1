@@ -1,5 +1,5 @@
-# The per-turn hook converts the transcript its payload names, then every transcript changed since
-# the hook last ran (the sessions whose own hook never fired), and a boundary converts before it
+# The per-turn hook converts the transcript its payload names. A boundary also converts every
+# transcript changed since the last one (the sessions whose own hook never fired), before it
 # publishes. Drives the worker half against a fake Claude home, with a `funes` that only records
 # what it is asked, so the conversion alone is under test.
 #
@@ -58,8 +58,7 @@ try {
     # - `$ctl\<stem>.fail` fails its conversion.
     # - `$ctl\<stem>.hold` holds its conversion until the file is removed, and `<stem>.held` says it
     #   started.
-    # - the lines of `$ctl\<stem>.late` are appended to the transcript once its conversion is done,
-    #   as Claude Code writes a sub-agent's last turns after its SubagentStop fired.
+    # - the lines of `$ctl\<stem>.late` are appended to the transcript once its conversion is done.
     $ctl = Join-Path $tmp 'ctl'
     [void][IO.Directory]::CreateDirectory($ctl)
     Move-Item -LiteralPath (Join-Path $plugin 'convert.ps1') -Destination (Join-Path $plugin 'convert.real.ps1')
@@ -115,12 +114,12 @@ function Convert-ClaudeTranscript([string]$src, [string]$out, [string]$rows) {
     }
     # The filesystem stamps to the 100 ns, and the sweep compares stamps: a second is plenty.
     function Wait-Tick { Start-Sleep -Seconds 1 }
-    # A worker in the background, its payload naming the transcript `$name`.
+    # A boundary's worker in the background, its payload naming the transcript `$name`.
     function Start-Fire([string]$name) {
         $payload = Join-Path $tmp "payload-$name"
         New-Payload $payload (Join-Path $tree $name)
         $powershell = Join-Path $env:SystemRoot 'System32\WindowsPowerShell\v1.0\powershell.exe'
-        Start-Process -FilePath $powershell -ArgumentList "-NoProfile -NonInteractive -ExecutionPolicy Bypass -File `"$script`" --worker `"$payload`"" -WindowStyle Hidden -PassThru
+        Start-Process -FilePath $powershell -ArgumentList "-NoProfile -NonInteractive -ExecutionPolicy Bypass -File `"$script`" --worker `"$payload`" --publish" -WindowStyle Hidden -PassThru
     }
     # Wait for a file a background worker creates, as long as a conversion could take.
     function Wait-File([string]$path, [string]$message) {
@@ -147,7 +146,7 @@ function Convert-ClaudeTranscript([string]$src, [string]$out, [string]$rows) {
     $journal = Join-Path $tree 'a\subagents\workflows\wf_1\journal.jsonl'
     [void][IO.Directory]::CreateDirectory((Split-Path -Parent $journal))
     Write-Text $journal "{`"type`":`"started`",`"agentId`":`"agent-1`",`"key`":`"review`"}`n"
-    Invoke-Fire
+    Invoke-Fire '--publish'
     if (-not (Test-File "$spool\a.funes.jsonl")) { Fail 'the session the payload named was not converted' }
     if (-not (Test-File "$spool\b.funes.jsonl")) { Fail 'the session whose hook never fired was not converted' }
     if (Test-File "$spool\journal.funes.jsonl") { Fail "a workflow's journal was converted" }
@@ -168,7 +167,7 @@ function Convert-ClaudeTranscript([string]$src, [string]$out, [string]$rows) {
     New-Transcript 'g.jsonl'
     $agentLog = Join-Path $scripts 'funes-sync.log'
     Write-Text $agentLog ''
-    Invoke-Fire '' '' ((Join-Path $tree 'g.jsonl').Replace('\', '/').ToUpperInvariant().Replace('/G.JSONL', '/g.jsonl'))
+    Invoke-Fire '--publish' '' ((Join-Path $tree 'g.jsonl').Replace('\', '/').ToUpperInvariant().Replace('/G.JSONL', '/g.jsonl'))
     $converted = @([IO.File]::ReadAllLines($agentLog) | Where-Object { $_.EndsWith(' convert: g') }).Count
     if ($converted -ne 1) { Fail "a transcript the payload spelled otherwise was converted $converted times:`n$(Read-Text $agentLog)" }
     Write-Text $log ''
@@ -226,23 +225,22 @@ function Convert-ClaudeTranscript([string]$src, [string]$out, [string]$rows) {
     Wait-Tick
     Write-Text (Join-Path $tree 'queued.jsonl') (Read-Text (Join-Path $Bundle 'claude-plugin\funes\test\queued.jsonl'))
     Write-Text (Join-Path $scripts 'indexed') "queued 2026-10-01T10:01:00.000Z 5`n"
-    Invoke-Fire
+    Invoke-Fire '' 'queued.jsonl'
     $uuids = @([IO.File]::ReadAllLines("$spool\queued.funes.jsonl") | ForEach-Object { $script:FunesJson.DeserializeObject($_)['turn_uuid'] }) -join ' '
     if ($uuids -cne 'u1 a1 a2 a3 u2 a4') { Fail "a session held without its queued messages took them: $uuids" }
 
-    # What Claude Code writes while the hook converts the transcript it named, as a sub-agent's last
-    # turns after its SubagentStop fired, is converted by the next sweep.
+    # What Claude Code writes while a boundary converts the transcript its payload names is
+    # converted by the next sweep.
     Wait-Tick
     New-Transcript 'f.jsonl'
     Write-Text (Join-Path $ctl 'f.late') "{`"type`":`"user`",`"uuid`":`"late`",`"timestamp`":`"2026-06-12T22:00:00.000Z`",`"message`":{`"role`":`"user`",`"content`":`"late`"}}`n"
-    Invoke-Fire '' 'f.jsonl'
+    Invoke-Fire '--publish' 'f.jsonl'
     Wait-Tick
-    Invoke-Fire
+    Invoke-Fire '--publish'
     if (-not (Read-Text "$spool\f.funes.jsonl").Contains('"text":"late"')) { Fail 'a turn written while the hook converted its transcript was never converted' }
 
-    # A session whose sub-agents stop one after the other, each result landing in the session's
-    # transcript: a sub-agent's stop converts the sub-agent's transcript alone. The session's Stop
-    # converts the session's transcript once, and its sweep takes another session written meanwhile
+    # A session whose sub-agents stop one after the other, with another session beside it: each stop
+    # converts only the transcript it names. The next boundary takes the rest: the other session,
     # and what Claude Code wrote to a sub-agent's transcript after its stop.
     Wait-Tick
     New-Transcript 's.jsonl'
@@ -255,16 +253,15 @@ function Convert-ClaudeTranscript([string]$src, [string]$out, [string]$rows) {
     [IO.File]::AppendAllText((Join-Path $tree 's.jsonl'), "{`"type`":`"user`",`"uuid`":`"r1`",`"timestamp`":`"2026-06-12T22:00:00.000Z`",`"message`":{`"role`":`"user`",`"content`":`"result`"}}`n")
     Invoke-SubagentStop 's.jsonl' 's\subagents\agent-2.jsonl'
     [IO.File]::AppendAllText((Join-Path $tree 's\subagents\agent-2.jsonl'), "{`"type`":`"user`",`"uuid`":`"late`",`"timestamp`":`"2026-06-12T22:00:01.000Z`",`"message`":{`"role`":`"user`",`"content`":`"late`"}}`n")
-    $converted = @([IO.File]::ReadAllLines($agentLog) | Where-Object { $_.Contains(' convert: ') } | ForEach-Object { $_.Substring($_.IndexOf(' convert: ') + 10) }) -join ' '
-    if ($converted -cne 'agent-1 agent-2') { Fail "the sub-agents' stops converted: $converted" }
     Invoke-Fire '' 's.jsonl'
-    $session = @([IO.File]::ReadAllLines($agentLog) | Where-Object { $_.EndsWith(' convert: s') }).Count
-    if ($session -ne 1) { Fail "the session's transcript was converted $session times" }
-    if (-not (Test-File "$spool\t.funes.jsonl")) { Fail "the session's Stop did not sweep another session" }
+    $converted = @([IO.File]::ReadAllLines($agentLog) | Where-Object { $_.Contains(' convert: ') } | ForEach-Object { $_.Substring($_.IndexOf(' convert: ') + 10) }) -join ' '
+    if ($converted -cne 'agent-1 agent-2 s') { Fail "the stops converted: $converted" }
+    Invoke-Fire '--publish'
+    if (-not (Test-File "$spool\t.funes.jsonl")) { Fail 'the boundary did not sweep the other session' }
     if (-not (Read-Text "$spool\agent-2.funes.jsonl").Contains('"text":"late"')) { Fail "a turn written to a sub-agent's transcript after its stop was never converted" }
 
     # Two runs side by side: the first holds its sweep, a session is written, and the second stamps
-    # its mark before the first publishes. The session is newer than the first run's mark, so the
+    # its mark before the first sets its own. The session is newer than the first run's mark, so the
     # second run's sweep converts it.
     Wait-Tick
     New-Transcript 'p.jsonl'
@@ -289,11 +286,11 @@ function Convert-ClaudeTranscript([string]$src, [string]$out, [string]$rows) {
     Wait-Tick
     New-Transcript 'x.jsonl'
     Write-Text (Join-Path $ctl 'x.fail') ''
-    Invoke-Fire
+    Invoke-Fire '--publish'
     if (@(Get-ChildItem -LiteralPath $scripts | Where-Object { $_.Name -like 'converted.*' }).Count) { Fail 'a run left its stamp behind' }
     Remove-Item -LiteralPath (Join-Path $ctl 'x.fail')
     Wait-Tick
-    Invoke-Fire
+    Invoke-Fire '--publish'
     if (-not (Test-File "$spool\x.funes.jsonl")) { Fail 'a session whose conversion failed was never converted again' }
 
     # The foreground half, as Claude Code runs the hook on Windows: the program and arguments the

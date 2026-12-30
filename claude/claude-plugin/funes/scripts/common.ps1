@@ -3,10 +3,10 @@
 
 $FunesRecords = $PSScriptRoot
 
-# The `converted` mark: every transcript written before its time is converted. A run stamps
+# The `converted` mark: every transcript written before its time is converted. A sweep stamps
 # `converted.<pid>` before it reads a transcript, and its stamp becomes the mark only when every
-# conversion went through. A transcript written while the run reads is newer than the stamp, so the
-# next run converts it.
+# conversion went through. A transcript written meanwhile is newer than the stamp, so the next sweep
+# converts it.
 $FunesMark = Join-Path $FunesRecords 'converted'
 
 # The user's home, as Claude Code finds it.

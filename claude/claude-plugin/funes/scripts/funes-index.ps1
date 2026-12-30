@@ -6,7 +6,7 @@
 #   funes-index.ps1 --worker <payload> [--publish]    the worker: convert, index, push
 #
 # No locking: `funes` serializes local-memory writes itself. A run that loses the lock exits
-# non-zero, is logged, and the next turn re-sweeps the same content: indexing is idempotent.
+# non-zero, is logged, and the next run indexes what it left in the spool.
 
 $Here = $PSScriptRoot
 $Log = Join-Path $Here 'funes-sync.log'
@@ -77,16 +77,6 @@ function Get-ClaudeNamed([string]$payload) {
     return $named
 }
 
-# Whether the payload is a sub-agent's stop.
-function Test-ClaudeSubagentStop([string]$payload) {
-    try {
-        $hookEvent = ConvertFrom-FunesJson (Read-FunesText $payload)
-        return ($hookEvent -is $script:FunesDict) -and ($hookEvent['hook_event_name'] -ceq 'SubagentStop')
-    } catch {
-        return $false
-    }
-}
-
 # Convert one transcript into the spool, under its file stem:
 #   <projects>\<dir>\<session id>.jsonl                       ->  <spool>\<session id>.funes.jsonl
 #   <projects>\<dir>\<session id>\subagents\agent-<id>.jsonl  ->  <spool>\agent-<id>.funes.jsonl
@@ -111,10 +101,11 @@ function Test-FunesSamePath([string]$a, [string]$b) {
     try { return [string]::Equals([IO.Path]::GetFullPath($a), [IO.Path]::GetFullPath($b), [StringComparison]::OrdinalIgnoreCase) } catch { return $false }
 }
 
-# Convert the transcripts written since the `converted` mark, but `$named`: the sessions whose hook
-# never fired (untrusted, timed out, a host that died mid-turn) and the sub-agents whose
-# SubagentStop funes did not see. Before the first mark, the sweep starts from the `spool` record,
-# which `setup.ps1 add` writes before it converts the history. A failed conversion drops `$stamp`.
+# Convert the transcripts written since the `converted` mark, but `$named`, for what no hook
+# converted: a session whose hook never fired (untrusted, timed out, a host that died mid-turn), a
+# sub-agent whose stop funes did not see, the turns written to a sub-agent's transcript after its
+# stop. Before the first mark, the sweep starts from the `spool` record, which `setup.ps1 add`
+# writes before it converts the history. A failed conversion drops `$stamp`.
 function Convert-ClaudeStale([string]$named, [string]$stamp) {
     $projects = Get-ClaudeProjects
     if (-not [IO.Directory]::Exists($projects)) { return }
@@ -208,13 +199,11 @@ function Invoke-FunesBoundary {
     Invoke-FunesPush $memory
 }
 
-# The worker: convert the transcript the payload names and the stale ones, then index and push, as a
-# turn or, with `--publish`, as a boundary. It takes the payload's file with it.
+# The worker: convert the transcript the payload names, then index and push, as a turn or, with
+# `--publish`, as a boundary. It takes the payload's file with it.
 #
-# A sub-agent's stop converts the sub-agent's transcript alone. Its session's transcript changes
-# while the sub-agents run, so a sweep at each of their stops would convert it whole each time. The
-# session's own Stop converts it, and its sweep takes the rest: other sessions, and the turns Claude
-# Code writes to a sub-agent's transcript after its stop.
+# Only a boundary sweeps. A session running beside this one changes all the time, and a sweep at
+# every turn would convert it whole each time.
 function Invoke-FunesWorker([string]$payload, [string]$mode) {
     $stamp = "$FunesMark.$PID"
     try {
@@ -231,15 +220,16 @@ function Invoke-FunesWorker([string]$payload, [string]$mode) {
         }
         $named = Get-ClaudeNamed $payload
         Set-FunesHubOrigin (Get-ClaudeVersion $named)
-        if (Test-ClaudeSubagentStop $payload) {
-            [void](Convert-ClaudeOne $named)
-        } else {
+        if ($mode -ceq '--publish') {
             New-FunesStamp $stamp
             if (-not (Convert-ClaudeOne $named)) { Remove-FunesFile $stamp }
             Convert-ClaudeStale $named $stamp
             if ([IO.File]::Exists($stamp)) { Move-FunesFile $stamp $FunesMark }
+            Invoke-FunesBoundary
+        } else {
+            [void](Convert-ClaudeOne $named)
+            Invoke-FunesTurn
         }
-        if ($mode -ceq '--publish') { Invoke-FunesBoundary } else { Invoke-FunesTurn }
     } catch {
         Write-FunesLog "index ABORT: $($_.Exception.Message)"
     } finally {
