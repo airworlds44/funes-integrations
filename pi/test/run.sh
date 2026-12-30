@@ -32,6 +32,10 @@ echo "pi converter: ok"
 "$JS" "$HERE/live.mjs" "$out/live"
 echo "pi converter, live: ok"
 
+# The children of pi-subagents, whose session files all have one name.
+"$JS" "$HERE/subagents.mjs" "$out/subagents"
+echo "pi converter, subagents: ok"
+
 # The extension's startup, run as pi runs it: node strips the types itself from 22.18 on; bun and
 # deno always did.
 case "$JS" in
